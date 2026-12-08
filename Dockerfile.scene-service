@@ -1,0 +1,14 @@
+FROM oven/bun:1.3 AS build
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile && cd packages/mcp && bunx tsc --build
+
+FROM oven/bun:1.3
+ENV PASCAL_DATA_DIR=/data
+WORKDIR /app
+COPY --from=build /app /app
+RUN mkdir -p /data && chown -R bun:bun /data
+USER bun
+EXPOSE 3917
+WORKDIR /app/packages/mcp
+CMD ["bun", "dist/bin/pascal-mcp.js", "--http", "--host", "0.0.0.0", "--port", "3917"]

@@ -1,0 +1,45 @@
+name: Scene service image
+
+# Builds the Pascal MCP scene service (packages/mcp, Dockerfile.scene-service) and pushes it to the
+# cluster registry as <git-sha>-<timestamp>, the tag shape Flux image automation in k8s-fleet reads.
+# Off until the repository variable SCENE_SERVICE_RELEASE_ENABLED is 'true'.
+# Needs REGISTRY_USER and REGISTRY_PASSWORD secrets.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - packages/core/**
+      - packages/mcp/**
+      - Dockerfile.scene-service
+      - bun.lock
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: registry.nativesilicon.co.za
+
+jobs:
+  push:
+    runs-on: self-hosted
+    if: vars.SCENE_SERVICE_RELEASE_ENABLED == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to registry
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        # Per-job Docker config: the runner's credential helper is not initialised on this host.
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          echo '{"auths":{"'"$REGISTRY"'":{}}}' > "$DOCKER_CONFIG/config.json"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
+      - name: Build and push
+        run: |
+          tag="$REGISTRY/native-scene-service:$(git rev-parse --short=7 HEAD)-$(date -u +%Y%m%d%H%M%S)"
+          docker build -f Dockerfile.scene-service -t "$tag" .
+          docker push "$tag"
+          echo "Pushed $tag" >> "$GITHUB_STEP_SUMMARY"
