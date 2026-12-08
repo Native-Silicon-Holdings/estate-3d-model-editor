@@ -62,14 +62,20 @@ async function main(): Promise<void> {
   }
 
   const store = await createSceneStore()
-  const server = createPascalMcpServer({ bridge, store })
 
   if (values.http) {
     const portNum = Number.parseInt(values.port ?? '3917', 10)
     if (!Number.isFinite(portNum) || portNum < 0 || portNum > 65_535) {
       throw new Error(`invalid --port value: ${values.port}`)
     }
-    const handle = await connectHttp(server, portNum, {
+    // Stateless: each request gets a fresh in-memory bridge over the shared scene store, so scenes
+    // live in the store and concurrent callers cannot see each other's working state.
+    const createRequestServer = () => {
+      const requestBridge = new SceneBridge()
+      requestBridge.loadDefault()
+      return createPascalMcpServer({ bridge: requestBridge, store })
+    }
+    const handle = await connectHttp(createRequestServer, portNum, {
       host: values.host,
       authToken: values['auth-token'],
       allowedOrigins: values['cors-origin'],
@@ -86,7 +92,7 @@ async function main(): Promise<void> {
     process.on('SIGTERM', shutdown)
   } else {
     // --stdio is the default when no transport flag is passed.
-    await connectStdio(server)
+    await connectStdio(createPascalMcpServer({ bridge, store }))
     console.error('[pascal-mcp] stdio server running')
   }
 }
