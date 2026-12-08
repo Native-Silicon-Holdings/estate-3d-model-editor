@@ -46,7 +46,7 @@ export type HttpTransportOptions = {
  * configure an auth token.
  */
 export async function connectHttp(
-  server: McpServer,
+  serverOrFactory: McpServer | (() => McpServer),
   port: number,
   options: HttpTransportOptions = {},
 ): Promise<HttpTransportHandle> {
@@ -63,14 +63,29 @@ export async function connectHttp(
     rateLimitPerMinute: options.rateLimitPerMinute ?? DEFAULT_RATE_LIMIT_PER_MINUTE,
   })
 
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => randomUUID(),
-  })
-  await server.connect(transport)
+  // A factory means stateless mode: every request gets its own server and transport, so any number
+  // of clients can call concurrently and nothing is lost when the process restarts.
+  const stateless = typeof serverOrFactory === 'function'
+  const statefulTransport = stateless
+    ? null
+    : new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() })
+  if (statefulTransport && !stateless) await serverOrFactory.connect(statefulTransport)
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (statefulTransport) return statefulTransport.handleRequest(req, res)
+    const requestServer = (serverOrFactory as () => McpServer)()
+    const requestTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+    res.on('close', () => {
+      void requestTransport.close()
+      void requestServer.close()
+    })
+    await requestServer.connect(requestTransport)
+    await requestTransport.handleRequest(req, res)
+  }
 
   const httpServer = createServer((req, res) => {
     if (!guard(req, res)) return
-    transport.handleRequest(req, res).catch((err) => {
+    handle(req, res).catch((err) => {
       // Log to stderr; never touch stdout (stdio transport uses it).
       console.error('[pascal-mcp] http transport error', err)
       if (!res.writableEnded) {
@@ -110,7 +125,7 @@ export async function connectHttp(
           else resolve()
         })
       })
-      await transport.close()
+      await statefulTransport?.close()
     },
   }
 }

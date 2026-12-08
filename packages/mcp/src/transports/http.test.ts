@@ -98,3 +98,17 @@ test('connectHttp handles allowed CORS preflight', async () => {
   expect(response.status).toBe(204)
   expect(response.headers.get('access-control-allow-origin')).toBe('https://app.example')
 })
+
+test('connectHttp with a server factory is stateless and serves several clients', async () => {
+  handle = await connectHttp(() => createPascalMcpServer({ bridge: new SceneBridge() }), 0)
+  const url = new URL(`http://127.0.0.1:${handle.port}/mcp`)
+  for (let i = 0; i < 2; i++) {
+    const client = new Client({ name: `stateless-${i}`, version: '0.0.0' })
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url))
+      expect((await client.listTools()).tools.length).toBeGreaterThan(0)
+    } finally {
+      await client.close()
+    }
+  }
+})
